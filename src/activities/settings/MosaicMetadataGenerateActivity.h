@@ -50,6 +50,7 @@ class MosaicMetadataGenerateActivity final : public Activity {
   int generatedCount = 0;
   int skippedCount = 0;      // already had a thumbnail
   int lowMemorySkipped = 0;  // refused by the heap floor (BUG-006)
+  int indexFailedCount = 0;  // metadata could not be loaded during the index pass (BUG-014)
   int coverW = 0;
   int coverH = 0;
 

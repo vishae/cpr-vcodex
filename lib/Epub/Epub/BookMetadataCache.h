@@ -107,6 +107,17 @@ class BookMetadataCache {
   // Reading phase (read mode)
   bool load();
 
+  // Core-metadata-only cache (CGV-BUG-014), kept in its own small meta.bin beside
+  // book.bin. The cover grid needs title/author/series for every book in the
+  // library but not the spine or TOC, and re-parsing content.opf for each one is
+  // both slow and — after cover generation has fragmented the heap — unreliable.
+  //
+  // Deliberately a separate file rather than a partial book.bin: a book.bin
+  // claiming zero spine entries would look valid to the reader and break opening
+  // the book. Carries the same BOOK_CACHE_VERSION, so any bump invalidates both.
+  bool loadCoreOnly();
+  bool saveCoreOnly(const BookMetadata& metadata);
+
   // Populate only the core metadata (title/author/cover/etc.) in memory and mark
   // the cache loaded, without the spine/TOC cache. Used for the cover-grid's
   // lightweight metadata-only load, where only the cover + title are needed and

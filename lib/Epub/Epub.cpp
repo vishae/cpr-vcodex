@@ -543,6 +543,13 @@ bool Epub::loadMetadataOnly() {
     return true;
   }
 
+  // Second fast path: the core-metadata-only cache written by a previous call
+  // here (CGV-BUG-014). Both fast paths are plain sequential file reads, unlike
+  // the parse below, which needs a zip reader and an expat parser.
+  if (bookMetadataCache->loadCoreOnly()) {
+    return true;
+  }
+
   // Otherwise parse just the OPF into core metadata (title/author/cover). No
   // spine-size build and no TOC pass — but we still create the cache directory
   // so thumbnail generation can write its temp cover + the thumb BMP into it.
@@ -553,6 +560,13 @@ bool Epub::loadMetadataOnly() {
     return false;
   }
   bookMetadataCache->populateMetadataOnly(metadata);
+
+  // Persist it, so this book never needs parsing again for a metadata-only load.
+  // This is what makes the cover grid's index pass a sequence of cheap file reads
+  // rather than a second full parse of every book in the library — which is how
+  // CGV-BUG-014 emptied the library index when run after cover generation had
+  // fragmented the heap. A failed write costs only the saving, so it isn't fatal.
+  bookMetadataCache->saveCoreOnly(metadata);
   return true;
 }
 

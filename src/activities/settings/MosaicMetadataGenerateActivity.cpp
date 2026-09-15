@@ -34,6 +34,7 @@ void MosaicMetadataGenerateActivity::onEnter() {
   generatedCount = 0;
   skippedCount = 0;
   lowMemorySkipped = 0;
+  indexFailedCount = 0;
   state = bookPaths.empty() ? State::DONE : State::GENERATING;
 
   requestUpdate();
@@ -107,6 +108,13 @@ void MosaicMetadataGenerateActivity::indexNext() {
       entry.author = epub.getAuthor();
       entry.series = epub.getSeries();
       entry.seriesIndex = epub.getSeriesIndex();
+    } else {
+      // An EPUB whose metadata would not load is a failure, not a book without
+      // metadata — and the two are indistinguishable once a blank entry is written
+      // (BUG-014). Count it so the run can refuse to save a library index that
+      // silently lost books.
+      LOG_ERR("MOSAIC", "Index pass could not load metadata for %s", path.c_str());
+      indexFailedCount++;
     }
   }
   indexEntries.push_back(std::move(entry));
@@ -123,6 +131,16 @@ void MosaicMetadataGenerateActivity::indexNext() {
 // Only called on a completed run — a part-generated index stamped with the
 // full-library fingerprint would look fresh while missing books.
 void MosaicMetadataGenerateActivity::saveIndex() const {
+  // Never stamp an index that lost books with the full-library fingerprint: it
+  // would read as fresh on every later open and keep serving the gaps, which is
+  // exactly how BUG-014 survived a reboot. Saving nothing leaves the previous
+  // index in place, or none at all, and both re-prompt rather than lying.
+  if (indexFailedCount > 0) {
+    LOG_ERR("MOSAIC", "Not saving library index: %d of %u books failed to load metadata", indexFailedCount,
+            static_cast<unsigned>(indexEntries.size()));
+    return;
+  }
+
   MosaicLibraryIndex::Index index;
   index.libraryPath = libraryPath;
   index.fingerprint = fingerprint;
@@ -204,9 +222,11 @@ void MosaicMetadataGenerateActivity::render(RenderLock&&) {
 
     // Say so when the heap floor refused some: silence would read as "all done"
     // while those books keep their placeholder (BUG-006).
-    if (lowMemorySkipped > 0) {
+    // Index-pass failures carry the same message and the same remedy as a cover
+    // refused by the heap floor: something ran out of memory, run it again.
+    if (lowMemorySkipped > 0 || indexFailedCount > 0) {
       const std::string lowMemText =
-          std::to_string(lowMemorySkipped) + " " + std::string(tr(STR_BOOKS_SKIPPED_LOW_MEMORY));
+          std::to_string(lowMemorySkipped + indexFailedCount) + " " + std::string(tr(STR_BOOKS_SKIPPED_LOW_MEMORY));
       renderer.drawCenteredText(UI_10_FONT_ID, top + (lineHeight + metrics.verticalSpacing) * 2, lowMemText.c_str());
     }
 

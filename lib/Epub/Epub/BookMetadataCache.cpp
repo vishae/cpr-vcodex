@@ -12,6 +12,7 @@
 namespace {
 constexpr uint8_t BOOK_CACHE_VERSION = 10;  // v10: series/seriesIndex also read from EPUB 3 belongs-to-collection (CGV-009)
 constexpr char bookBinFile[] = "/book.bin";
+constexpr char metaBinFile[] = "/meta.bin";
 constexpr char tmpSpineBinFile[] = "/spine.bin.tmp";
 constexpr char tmpTocBinFile[] = "/toc.bin.tmp";
 }  // namespace
@@ -404,6 +405,54 @@ bool BookMetadataCache::load() {
 
   loaded = true;
   LOG_DBG("BMC", "Loaded cache data: %d spine, %d TOC entries", spineCount, tocCount);
+  return true;
+}
+
+bool BookMetadataCache::loadCoreOnly() {
+  FsFile metaFile;
+  if (!Storage.openFileForRead("BMC", cachePath + metaBinFile, metaFile)) {
+    return false;
+  }
+
+  uint8_t version;
+  serialization::readPod(metaFile, version);
+  if (version != BOOK_CACHE_VERSION) {
+    LOG_DBG("BMC", "Core cache version mismatch: expected %d, got %d", BOOK_CACHE_VERSION, version);
+    metaFile.close();
+    return false;
+  }
+
+  serialization::readString(metaFile, coreMetadata.title);
+  serialization::readString(metaFile, coreMetadata.author);
+  serialization::readString(metaFile, coreMetadata.language);
+  serialization::readString(metaFile, coreMetadata.coverItemHref);
+  serialization::readString(metaFile, coreMetadata.textReferenceHref);
+  serialization::readString(metaFile, coreMetadata.series);
+  serialization::readPod(metaFile, coreMetadata.seriesIndex);
+  metaFile.close();
+
+  // No spine or TOC in this file: spineCount/tocCount stay 0, exactly as they do
+  // after populateMetadataOnly(). Callers wanting those use load() and book.bin.
+  loaded = true;
+  return true;
+}
+
+bool BookMetadataCache::saveCoreOnly(const BookMetadata& metadata) {
+  FsFile metaFile;
+  if (!Storage.openFileForWrite("BMC", cachePath + metaBinFile, metaFile)) {
+    LOG_ERR("BMC", "Could not open core metadata cache for writing");
+    return false;
+  }
+
+  serialization::writePod(metaFile, BOOK_CACHE_VERSION);
+  serialization::writeString(metaFile, metadata.title);
+  serialization::writeString(metaFile, metadata.author);
+  serialization::writeString(metaFile, metadata.language);
+  serialization::writeString(metaFile, metadata.coverItemHref);
+  serialization::writeString(metaFile, metadata.textReferenceHref);
+  serialization::writeString(metaFile, metadata.series);
+  serialization::writePod(metaFile, metadata.seriesIndex);
+  metaFile.close();
   return true;
 }
 
