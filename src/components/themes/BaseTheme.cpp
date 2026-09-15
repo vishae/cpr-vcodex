@@ -232,10 +232,10 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
 // (wrappedText() ellipsises anything that still doesn't fit). Shared so every
 // theme's drawButtonHints() gets the same behaviour.
 void BaseTheme::drawHintLabel(GfxRenderer& renderer, const int fontId, const char* label, const int x,
-                              const int boxWidth, const int boxTop, const int boxHeight, const int singleLineYOffset) {
+                              const int boxWidth, const int boxTop, const int boxHeight,
+                              const int singleLineYOffset) {
   constexpr int textPadding = 4;  // keeps a wrapped label off the button's border
-  const int maxTextWidth = boxWidth - (textPadding * 2);
-
+  const int maxTextWidth = boxWidth - textPadding * 2;
   const int textWidth = renderer.getTextWidth(fontId, label);
   if (textWidth <= maxTextWidth) {
     renderer.drawText(fontId, x + (boxWidth - 1 - textWidth) / 2, boxTop + singleLineYOffset, label);
@@ -249,14 +249,14 @@ void BaseTheme::drawHintLabel(GfxRenderer& renderer, const int fontId, const cha
   // visible area inside the button is shorter than boxHeight — legible enough,
   // and tightening the gap or top-aligning made no visible difference on device.
   constexpr int lineGap = 2;
-  const int step = renderer.getTextHeight(fontId) + lineGap;
+  const int lineStep = renderer.getTextHeight(fontId) + lineGap;
   const auto lines = renderer.wrappedText(fontId, label, maxTextWidth, 2);
-  const int block = static_cast<int>(lines.size()) * step - lineGap;
-  int lineY = boxTop + std::max(1, (boxHeight - block) / 2);
+  const int blockHeight = static_cast<int>(lines.size()) * lineStep - lineGap;
+  int lineY = boxTop + std::max(1, (boxHeight - blockHeight) / 2);
   for (const auto& line : lines) {
     const int lineWidth = renderer.getTextWidth(fontId, line.c_str());
     renderer.drawText(fontId, x + (boxWidth - 1 - lineWidth) / 2, lineY, line.c_str());
-    lineY += step;
+    lineY += lineStep;
   }
 }
 
