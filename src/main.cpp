@@ -335,6 +335,21 @@ void setup() {
   // always scans first and uses WifiCredentialStore (SD card JSON) as the source of
   // truth; the SDK's hidden nvs.net80211 copy must not auto-reconnect behind the user.
   WiFi.persistent(false);
+
+  // Take Wi-Fi's packet buffers out of the heap (CGV-BUG-016). Arduino's default
+  // overrides the SDK config with 32 dynamic TX and 32 dynamic RX buffers, all
+  // malloc'd when the radio starts — which is precisely when the largest free block
+  // on this device collapses from about 61 KB to about 22 KB, below the 36 KB that
+  // MIN_CONTIG_HEAP_FOR_TLS requires for a handshake. Static buffers are reserved at
+  // link time instead, so starting the radio no longer carves up the heap.
+  //
+  // The trade is permanent .bss for heap stability, plus fewer buffers in flight on a
+  // weak signal. A reader syncing a few hundred bytes of progress has no use for
+  // throughput-tuned buffering; it needs one contiguous block when it matters.
+  //
+  // Must be set before any Wi-Fi call, since it is read once during low-level init.
+  WiFi.useStaticBuffers(true);
+
   WiFi.mode(WIFI_OFF);
 
 #ifdef ENABLE_SERIAL_LOG
