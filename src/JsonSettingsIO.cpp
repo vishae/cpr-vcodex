@@ -17,6 +17,7 @@
 #include "KOReaderCredentialStore.h"
 #include "OpdsServerStore.h"
 #include "ReadingStatsStore.h"
+#include "util/ReadingStatsJsonWriter.h"
 #include "RecentBooksStore.h"
 #include "SettingsList.h"
 #include "WifiCredentialStore.h"
@@ -123,7 +124,11 @@ bool copyVerifiedJsonTempToTarget(const char* moduleName, const char* tempPath, 
   return true;
 }
 
-bool saveJsonDocumentToFile(const char* moduleName, const char* path, const JsonDocument& doc) {
+// Atomic write shared by both serialisation paths: stage into a .tmp, verify the
+// byte count, then promote. `writeBody` does the actual serialising and returns
+// how many bytes it wrote; `expected` is what it should have written.
+template <typename BodyWriter>
+bool saveJsonBytesToFile(const char* moduleName, const char* path, const size_t expected, BodyWriter&& writeBody) {
   if (!path || !*path) {
     LOG_ERR(moduleName, "Missing JSON path for write");
     CPR_VCODEX_LOG_EVENT(moduleName, "Missing JSON path for write");
@@ -139,12 +144,6 @@ bool saveJsonDocumentToFile(const char* moduleName, const char* path, const Json
     return false;
   }
 
-  if (doc.overflowed()) {
-    LOG_ERR(moduleName, "JSON document overflowed before write: %s", targetPath);
-    CPR_VCODEX_LOG_EVENT(moduleName, std::string("Refused to write overflowed JSON document: ") + targetPath);
-    return false;
-  }
-
   if (Storage.exists(tempPath)) {
     Storage.remove(tempPath);
   }
@@ -156,8 +155,7 @@ bool saveJsonDocumentToFile(const char* moduleName, const char* path, const Json
     return false;
   }
 
-  const size_t expected = measureJson(doc);
-  const size_t written = serializeJson(doc, file);
+  const size_t written = writeBody(file);
   file.flush();
   file.close();
   if (written == 0 || written != expected) {
@@ -193,6 +191,18 @@ bool saveJsonDocumentToFile(const char* moduleName, const char* path, const Json
   }
 
   return true;
+}
+
+bool saveJsonDocumentToFile(const char* moduleName, const char* path, const JsonDocument& doc) {
+  if (doc.overflowed()) {
+    LOG_ERR(moduleName, "JSON document overflowed before write: %s", path ? path : "(null)");
+    CPR_VCODEX_LOG_EVENT(moduleName,
+                         std::string("Refused to write overflowed JSON document: ") + (path ? path : "(null)"));
+    return false;
+  }
+
+  return saveJsonBytesToFile(moduleName, path, measureJson(doc),
+                             [&doc](HalFile& file) { return serializeJson(doc, file); });
 }
 
 bool loadJsonDocumentFromFile(const char* moduleName, const char* path, JsonDocument& doc) {
@@ -1534,68 +1544,42 @@ bool JsonSettingsIO::loadFavorites(FavoritesStore& store, const char* json) {
 // ---- ReadingStatsStore ----
 
 bool JsonSettingsIO::saveReadingStats(const ReadingStatsStore& store, const char* path) {
-  JsonDocument doc;
-  doc["formatVersion"] = 6;
+  // Streamed rather than built as a JsonDocument first (BUG-016). Assembling the
+  // whole history as an ArduinoJson tree meant holding a second, heavier copy of
+  // it; once the history grew past what the heap could spare, that allocation
+  // failed and the write was refused. Because this save is what
+  // ReadingStatsStore::releaseMemoryForNetwork() runs before freeing memory for
+  // TLS, a failure here took KOReader Sync, OTA checks and font downloads with it.
+  //
+  // Output is byte-identical to the old path — asserted against ArduinoJson itself
+  // by test/reading_stats_json — which matters because this same function writes
+  // the live file, the rollback backup, the dated autobackups and the export the
+  // browser stats editor consumes.
+  const auto writeDocument = [&store](ReadingStatsJson::Sink& sink) {
+    ReadingStatsJson::writeDocument(sink, store.getReadingDays(), store.legacyReadingDays, store.getSessionLog(),
+                                    store.getBooks());
+  };
 
-  JsonArray days = doc["readingDays"].to<JsonArray>();
-  for (const auto& day : store.getReadingDays()) {
-    JsonObject dayObj = days.add<JsonObject>();
-    dayObj["dayOrdinal"] = day.dayOrdinal;
-    dayObj["readingMs"] = day.readingMs;
-  }
+  // Measured by running the same writer against a counting sink: no I/O, no
+  // allocation, and it keeps the written-vs-expected integrity check the atomic
+  // write has always done.
+  ReadingStatsJson::CountingSink counter;
+  writeDocument(counter);
 
-  JsonArray legacyDays = doc["legacyReadingDays"].to<JsonArray>();
-  for (const auto& day : store.legacyReadingDays) {
-    JsonObject dayObj = legacyDays.add<JsonObject>();
-    dayObj["dayOrdinal"] = day.dayOrdinal;
-    dayObj["readingMs"] = day.readingMs;
-  }
-
-  JsonArray sessionLog = doc["sessionLog"].to<JsonArray>();
-  for (const auto& session : store.getSessionLog()) {
-    JsonObject sessionObj = sessionLog.add<JsonObject>();
-    sessionObj["dayOrdinal"] = session.dayOrdinal;
-    sessionObj["sessionMs"] = session.sessionMs;
-    if (!session.bookId.empty()) {
-      sessionObj["bookId"] = session.bookId;
+  struct FileSink final : ReadingStatsJson::Sink {
+    HalFile& file;
+    size_t written = 0;
+    explicit FileSink(HalFile& file) : file(file) {}
+    void write(const char* data, const size_t length) override {
+      written += file.write(reinterpret_cast<const uint8_t*>(data), length);
     }
-    if (!session.path.empty()) {
-      sessionObj["path"] = session.path;
-    }
-  }
+  };
 
-  JsonArray books = doc["books"].to<JsonArray>();
-  for (const auto& book : store.getBooks()) {
-    JsonObject obj = books.add<JsonObject>();
-    obj["bookId"] = book.bookId;
-    obj["path"] = book.path;
-    JsonArray knownPaths = obj["knownPaths"].to<JsonArray>();
-    for (const auto& knownPath : book.knownPaths) {
-      knownPaths.add(knownPath);
-    }
-    obj["title"] = book.title;
-    obj["author"] = book.author;
-    obj["coverBmpPath"] = book.coverBmpPath;
-    obj["chapterTitle"] = book.chapterTitle;
-    obj["totalReadingMs"] = book.totalReadingMs;
-    obj["sessions"] = book.sessions;
-    obj["lastSessionMs"] = book.lastSessionMs;
-    obj["firstReadAt"] = book.firstReadAt;
-    obj["lastReadAt"] = book.lastReadAt;
-    obj["completedAt"] = book.completedAt;
-    obj["lastProgressPercent"] = book.lastProgressPercent;
-    obj["chapterProgressPercent"] = book.chapterProgressPercent;
-    obj["completed"] = book.completed;
-
-    JsonArray bookDays = obj["readingDays"].to<JsonArray>();
-    for (const auto& day : book.readingDays) {
-      JsonObject dayObj = bookDays.add<JsonObject>();
-      dayObj["dayOrdinal"] = day.dayOrdinal;
-      dayObj["readingMs"] = day.readingMs;
-    }
-  }
-
-  return saveJsonDocumentToFile("RST", path, doc);
+  return saveJsonBytesToFile("RST", path, counter.count(), [&writeDocument](HalFile& file) {
+    FileSink sink(file);
+    writeDocument(sink);
+    return sink.written;
+  });
 }
 
 bool JsonSettingsIO::loadReadingStatsDocument(ReadingStatsStore& store, const JsonDocument& doc) {
