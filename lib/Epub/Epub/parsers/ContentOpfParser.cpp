@@ -31,6 +31,28 @@ bool startsWithImageMediaType(const std::string& mediaType) {
 
   return true;
 }
+
+void trimInPlace(std::string& value) {
+  size_t begin = 0;
+  while (begin < value.size() && std::isspace(static_cast<unsigned char>(value[begin]))) {
+    ++begin;
+  }
+  size_t end = value.size();
+  while (end > begin && std::isspace(static_cast<unsigned char>(value[end - 1]))) {
+    --end;
+  }
+  if (begin != 0 || end != value.size()) {
+    value.erase(end);
+    value.erase(0, begin);
+  }
+}
+
+// True when a refines attribute ("#id-2") points at the given element id. Compared in
+// place rather than building "#" + id, so no allocation happens per metadata element.
+bool refinesMatches(const std::string& refines, const std::string& id) {
+  return !id.empty() && refines.size() == id.size() + 1 && refines[0] == '#' &&
+         refines.compare(1, std::string::npos, id) == 0;
+}
 }  // namespace
 
 bool ContentOpfParser::setup() {
@@ -167,6 +189,9 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
     bool isSeriesIndex = false;
     std::string coverItemId;
     std::string metaContent;
+    std::string property;
+    std::string metaId;
+    std::string refines;
 
     for (int i = 0; atts[i]; i += 2) {
       if (strcmp(atts[i], "name") == 0) {
@@ -180,19 +205,43 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
       } else if (strcmp(atts[i], "content") == 0) {
         metaContent = atts[i + 1];
         coverItemId = metaContent;
+      } else if (strcmp(atts[i], "property") == 0) {
+        property = atts[i + 1];
+      } else if (strcmp(atts[i], "id") == 0) {
+        metaId = atts[i + 1];
+      } else if (strcmp(atts[i], "refines") == 0) {
+        refines = atts[i + 1];
       }
     }
 
     if (isCover) {
       self->coverItemId = coverItemId;
     }
-    // calibre:series/series_index (CGV-002). EPUB3 belongs-to-collection is a
-    // possible future addition (see CGV-002 History) — not handled here.
+    // calibre:series/series_index (CGV-002). Kept first-wins among themselves; the
+    // EPUB 3 form below is only promoted into series/seriesIndex if these stay empty.
     if (isSeries && self->series.empty()) {
       self->series = metaContent;
     }
     if (isSeriesIndex && self->seriesIndex < 0.0f) {
       self->seriesIndex = static_cast<float>(atof(metaContent.c_str()));
+    }
+
+    // EPUB 3 collection metadata (CGV-009). Unlike the calibre tags, the values live in
+    // the element body and the index/type arrive as separate meta elements refining the
+    // collection's id — so record the id, switch state, and let characterData collect.
+    if (property == "belongs-to-collection") {
+      if (self->collectionName.empty()) {
+        self->collectionId = metaId;
+        self->state = IN_COLLECTION_NAME;
+      }
+    } else if (refinesMatches(refines, self->collectionId)) {
+      if (property == "group-position") {
+        self->metaTextBuffer.clear();
+        self->state = IN_COLLECTION_POSITION;
+      } else if (property == "collection-type") {
+        self->metaTextBuffer.clear();
+        self->state = IN_COLLECTION_TYPE;
+      }
     }
     return;
   }
@@ -371,6 +420,16 @@ void XMLCALL ContentOpfParser::characterData(void* userData, const XML_Char* s, 
     self->language.append(s, len);
     return;
   }
+
+  if (self->state == IN_COLLECTION_NAME) {
+    self->collectionName.append(s, len);
+    return;
+  }
+
+  if (self->state == IN_COLLECTION_POSITION || self->state == IN_COLLECTION_TYPE) {
+    self->metaTextBuffer.append(s, len);
+    return;
+  }
 }
 
 void XMLCALL ContentOpfParser::endElement(void* userData, const XML_Char* name) {
@@ -410,7 +469,48 @@ void XMLCALL ContentOpfParser::endElement(void* userData, const XML_Char* name) 
     return;
   }
 
+  const bool isMetaElement = strcmp(name, "meta") == 0 || strcmp(name, "opf:meta") == 0;
+
+  if (self->state == IN_COLLECTION_NAME && isMetaElement) {
+    trimInPlace(self->collectionName);
+    self->state = IN_METADATA;
+    return;
+  }
+
+  if (self->state == IN_COLLECTION_POSITION && isMetaElement) {
+    trimInPlace(self->metaTextBuffer);
+    if (!self->metaTextBuffer.empty()) {
+      self->collectionPosition = static_cast<float>(atof(self->metaTextBuffer.c_str()));
+    }
+    self->metaTextBuffer.clear();
+    self->state = IN_METADATA;
+    return;
+  }
+
+  if (self->state == IN_COLLECTION_TYPE && isMetaElement) {
+    trimInPlace(self->metaTextBuffer);
+    // collection-type is optional, so an absent one is treated as a series. An explicit
+    // non-series type (a boxed "set", say) is discarded, leaving a later
+    // belongs-to-collection element free to supply the real series.
+    if (!self->metaTextBuffer.empty() && self->metaTextBuffer != "series") {
+      self->collectionId.clear();
+      self->collectionName.clear();
+      self->collectionPosition = -1.0f;
+    }
+    self->metaTextBuffer.clear();
+    self->state = IN_METADATA;
+    return;
+  }
+
   if (self->state == IN_METADATA && (strcmp(name, "metadata") == 0 || strcmp(name, "opf:metadata") == 0)) {
+    // Promote the EPUB 3 collection only now that the whole metadata block has been seen,
+    // so calibre:series wins wherever the file happens to list it (CGV-009).
+    if (self->series.empty() && !self->collectionName.empty()) {
+      self->series = self->collectionName;
+      if (self->seriesIndex < 0.0f) {
+        self->seriesIndex = self->collectionPosition;
+      }
+    }
     self->state = IN_PACKAGE;
     return;
   }

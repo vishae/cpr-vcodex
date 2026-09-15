@@ -10,7 +10,7 @@
 #include "FsHelpers.h"
 
 namespace {
-constexpr uint8_t BOOK_CACHE_VERSION = 9;  // v9: added series/seriesIndex (CGV-002)
+constexpr uint8_t BOOK_CACHE_VERSION = 10;  // v10: series/seriesIndex also read from EPUB 3 belongs-to-collection (CGV-009)
 constexpr char bookBinFile[] = "/book.bin";
 constexpr char tmpSpineBinFile[] = "/spine.bin.tmp";
 constexpr char tmpTocBinFile[] = "/toc.bin.tmp";

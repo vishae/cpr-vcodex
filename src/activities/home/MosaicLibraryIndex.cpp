@@ -15,7 +15,14 @@ constexpr char kIndexTempPath[] = "/.crosspoint/mosaic_index.bin.tmp";
 // other unknown version, so upgrading sends the user through CGV-010's "no index
 // yet" prompt — which runs full bulk cover generation. That one-off cost is the
 // price of the date-added sort and belongs in the release note.
-constexpr uint8_t kFormatVersion = 2;
+//
+// v3 (CGV-009): layout unchanged, but every series field written by v2 came from a
+// parser that could not read EPUB 3 belongs-to-collection, so EPUB 3 books hold an
+// empty series here. Freshness is a fingerprint of the library folder, which a
+// firmware upgrade does not change — so without this bump a stale v2 index would
+// keep passing its own check and those books would still group under "No series",
+// however correct the parser now is.
+constexpr uint8_t kFormatVersion = 3;
 // Sanity bound so a corrupt count field can't drive a huge reserve on a device
 // with 320 KB of RAM. Far above any realistic X4 library.
 constexpr uint32_t kMaxEntries = 20000;

@@ -21,6 +21,9 @@ class ContentOpfParser final : public Print {
     IN_MANIFEST,
     IN_SPINE,
     IN_GUIDE,
+    IN_COLLECTION_NAME,      // EPUB 3 belongs-to-collection body (CGV-009)
+    IN_COLLECTION_POSITION,  // its refining group-position body
+    IN_COLLECTION_TYPE,      // its refining collection-type body
   };
 
   const std::string& cachePath;
@@ -31,6 +34,13 @@ class ContentOpfParser final : public Print {
   BookMetadataCache* cache;
   FsFile tempItemStore;
   std::string coverItemId;
+
+  // EPUB 3 collection metadata (CGV-009). Held separately from series/seriesIndex
+  // so calibre:series always wins on promotion, whatever order the file lists them in.
+  std::string collectionId;
+  std::string collectionName;
+  float collectionPosition = -1.0f;
+  std::string metaTextBuffer;  // body text of the current refining meta element
 
   // Index for fast idref→href lookup (binary search over .items.bin)
   struct ItemIndexEntry {
@@ -65,8 +75,8 @@ class ContentOpfParser final : public Print {
   std::string guideCoverPageHref;  // Guide reference with type="cover" or "cover-page" (points to XHTML wrapper)
   std::string textReferenceHref;
   std::vector<std::string> cssFiles;  // CSS stylesheet paths
-  std::string series;                 // calibre:series meta, empty if absent (CGV-002)
-  float seriesIndex = -1.0f;          // calibre:series_index meta, -1 if absent/unparsable
+  std::string series;                 // calibre:series meta, else EPUB 3 belongs-to-collection; empty if absent (CGV-002, CGV-009)
+  float seriesIndex = -1.0f;          // calibre:series_index meta, else EPUB 3 group-position; -1 if absent/unparsable
 
   explicit ContentOpfParser(const std::string& cachePath, const std::string& baseContentPath, const size_t xmlSize,
                             BookMetadataCache* cache)

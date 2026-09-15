@@ -14,8 +14,8 @@ class BookMetadataCache {
     std::string language;
     std::string coverItemHref;
     std::string textReferenceHref;
-    std::string series;        // calibre:series, empty if absent (CGV-002)
-    float seriesIndex = -1.0f;  // calibre:series_index, -1 if absent/unparsable
+    std::string series;        // calibre:series, else EPUB 3 belongs-to-collection; empty if absent (CGV-002, CGV-009)
+    float seriesIndex = -1.0f;  // calibre:series_index, else EPUB 3 group-position; -1 if absent/unparsable
   };
 
   struct SpineEntry {
