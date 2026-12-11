@@ -1,3 +1,11 @@
+> **This fork is no longer maintained, and is archived as of December 2026.**
+>
+> I've stopped working on it. I now use [BookOrbit](https://github.com/bookorbit/bookorbit) as my library and reading-sync server, with [CrossInk-BookOrbit](https://github.com/agosez/CrossInk-Bookorbit) firmware on my X4. So the Calibre-based setup this fork was built around is no longer one I use. If you're syncing reading progress through Calibre, I'd suggest looking at a newer system like BookOrbit instead.
+>
+> **A caution if you build from this code.** Much of the later work here was done without first merging upstream's fixes, and the fork fell well behind [franssjz/cpr-vcodex](https://github.com/franssjz/cpr-vcodex). Some of those changes caused more problems than they solved, and I can't vouch that every commit is a correct fix, especially on the unmerged branches (`2026-09-15-session`, `merge/upstream-stage1`). For a maintained CPR-vCodex, use franssjz's repo directly.
+>
+> The code stays here as it is, for reference.
+
 > **This is a personal fork of [franssjz/cpr-vcodex](https://github.com/franssjz/cpr-vcodex)**, based on release [`1.5.0.104-cpr-vcodex`](https://github.com/franssjz/cpr-vcodex/releases/tag/1.5.0.104-cpr-vcodex). For the full feature set, install instructions, dictionary/font setup, and everything else CPR-vCodex does, see franssjz's repo and his [README](https://github.com/franssjz/cpr-vcodex#readme) -- this fork doesn't change any of that. Below is only what's different here.
 
 # cpr-vcodex (personal fork)
